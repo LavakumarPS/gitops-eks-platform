@@ -1,0 +1,25 @@
+replicaCount: 1
+
+image:
+  tag: "dev-latest"   # only env where a moving tag is acceptable
+
+autoscaling:
+  enabled: false       # predictable single-replica dev, no surprise scale events
+
+ingress:
+  host: sample-app-dev.internal.acme.com
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+podDisruptionBudget:
+  enabled: false        # PDB with 1 replica just blocks node drains for no benefit
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/dev-sample-app

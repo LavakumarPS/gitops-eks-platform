@@ -1,0 +1,106 @@
+# Terraform CI/CD for the platform infra repo. Plan runs on every PR touching terraform/,
+# posted as a PR comment for review. Apply runs only on merge to main, and only for the
+# environment(s) whose directory actually changed — dev/staging/prod are never applied
+# together in one run, and prod additionally requires the `prod-infra` environment's
+# manual approval gate configured in repo Settings > Environments.
+name: terraform-plan-apply
+
+on:
+  pull_request:
+    paths:
+      - 'terraform/**'
+  push:
+    branches: [main]
+    paths:
+      - 'terraform/**'
+
+permissions:
+  id-token: write   # OIDC federation to AWS — no long-lived AWS keys stored in GitHub
+  contents: read
+  pull-requests: write
+
+jobs:
+  detect-changed-envs:
+    runs-on: ubuntu-latest
+    outputs:
+      envs: ${{ steps.detect.outputs.envs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        run: |
+          changed=$(git diff --name-only ${{ github.event.pull_request.base.sha || 'HEAD~1' }} HEAD \
+            | grep -oE 'terraform/envs/[a-z]+' | sort -u | sed 's#terraform/envs/##' | jq -R -s -c 'split("\n")[:-1]')
+          echo "envs=$changed" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: detect-changed-envs
+    if: needs.detect-changed-envs.outputs.envs != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: ${{ fromJson(needs.detect-changed-envs.outputs.envs) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-terraform
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: terraform init
+        working-directory: terraform/envs/${{ matrix.env }}
+        run: terraform init
+
+      - name: terraform plan
+        working-directory: terraform/envs/${{ matrix.env }}
+        run: terraform plan -no-color -out=tfplan.binary | tee plan_output.txt
+
+      - name: comment plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('terraform/envs/${{ matrix.env }}/plan_output.txt', 'utf8').slice(-60000);
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `### Terraform Plan — \`${{ matrix.env }}\`\n<details><summary>Show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`
+            });
+
+  apply:
+    needs: detect-changed-envs
+    if: github.event_name == 'push' && needs.detect-changed-envs.outputs.envs != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: ${{ fromJson(needs.detect-changed-envs.outputs.envs) }}
+      max-parallel: 1   # never apply two envs concurrently against a shared TF provider version
+    # `environment:` ties this job to a GitHub Environment with required reviewers for prod
+    environment: ${{ matrix.env == 'prod' && 'prod-infra' || matrix.env }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-terraform
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: terraform init
+        working-directory: terraform/envs/${{ matrix.env }}
+        run: terraform init
+
+      - name: terraform apply
+        working-directory: terraform/envs/${{ matrix.env }}
+        run: terraform apply -auto-approve

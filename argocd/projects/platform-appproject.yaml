@@ -1,0 +1,27 @@
+# AppProject scopes what ArgoCD Applications in this project are allowed to touch —
+# this is the RBAC boundary between "platform team can sync anything" and
+# "app teams can only sync their own namespace/repo".
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform and application workloads across dev/staging/prod
+  sourceRepos:
+    - https://github.com/acme/gitops-eks-platform.git
+  destinations:
+    - namespace: '*'
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  roles:
+    - name: readonly
+      policies:
+        - p, proj:platform:readonly, applications, get, platform/*, allow
+      groups:
+        - acme:developers

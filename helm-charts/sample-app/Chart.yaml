@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sample-app
+description: Production-grade Helm chart for the sample application deployed via ArgoCD
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

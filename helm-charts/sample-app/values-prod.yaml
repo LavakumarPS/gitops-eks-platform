@@ -1,0 +1,46 @@
+replicaCount: 3
+
+ingress:
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/success-codes: "200"
+    # WAF + shield attached at the ALB in the networking module, not per-app
+  host: sample-app.acme.com
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60   # scale earlier in prod to absorb traffic spikes
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2      # tolerate at most 1 pod down during voluntary disruption (node drain/upgrade)
+
+topologySpread:
+  enabled: true
+  maxSkew: 1            # spread across AZs — pairs with required anti-affinity below
+
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values: ["sample-app"]
+        topologyKey: topology.kubernetes.io/zone
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::333333333333:role/prod-sample-app

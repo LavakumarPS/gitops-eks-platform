@@ -1,0 +1,23 @@
+# Root Application. This is the ONE manifest applied manually (or by Terraform, see
+# terraform/modules/argocd-bootstrap) — after this, everything else (ApplicationSets,
+# platform add-ons, application workloads) is reconciled automatically from Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-app-of-apps
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/acme/gitops-eks-platform.git
+    targetRevision: main
+    path: argocd/applicationsets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

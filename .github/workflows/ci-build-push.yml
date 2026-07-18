@@ -1,0 +1,62 @@
+# Application CI: build, test, scan, push image to ECR with an immutable tag.
+# This workflow lives in the application repo (not the GitOps repo) — it never touches
+# Kubernetes manifests directly. Its only side effect on the cluster is triggering
+# update-gitops-manifest.yml in the GitOps repo via repository_dispatch.
+name: ci-build-push
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ECR_REPOSITORY: sample-app
+  AWS_REGION: us-east-1
+
+jobs:
+  build-test-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: run unit tests
+        run: make test   # replace with the app's actual test entrypoint
+
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/github-actions-ci
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr-login
+
+      - name: build and push image
+        env:
+          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          docker build -t "$REGISTRY/$ECR_REPOSITORY:$TAG" .
+          docker push "$REGISTRY/$ECR_REPOSITORY:$TAG"
+
+      - name: scan image for CVEs
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.tag.outputs.tag }}
+          severity: CRITICAL,HIGH
+          exit-code: '1'   # fail the build on critical/high CVEs — tune per org risk appetite
+
+      - name: trigger gitops update (dev auto-deploy)
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.GITOPS_REPO_PAT }}
+          repository: acme/gitops-eks-platform
+          event-type: deploy-dev
+          client-payload: '{"image_tag": "${{ steps.tag.outputs.tag }}"}'

@@ -1,0 +1,59 @@
+# ApplicationSet with a git-directory generator: each folder under
+# helm-charts/sample-app/envs/<env> maps to one ArgoCD Application, one per environment.
+# Adding a new environment is: add a values file + one entry in the list generator below —
+# no new YAML boilerplate, no copy-pasted Application manifests to keep in sync.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: sample-app
+  namespace: argocd
+spec:
+  generators:
+    - list:
+        elements:
+          - env: dev
+            namespace: sample-app-dev
+            targetRevision: main
+            autoSync: "true"
+            cluster: https://kubernetes.default.svc
+          - env: staging
+            namespace: sample-app-staging
+            targetRevision: main
+            autoSync: "true"
+            cluster: https://kubernetes.default.svc
+          - env: prod
+            namespace: sample-app-prod
+            targetRevision: main
+            autoSync: "false"   # prod requires manual sync approval — see docs/ARCHITECTURE.md
+            cluster: https://kubernetes.default.svc
+  template:
+    metadata:
+      name: 'sample-app-{{env}}'
+      labels:
+        env: '{{env}}'
+    spec:
+      project: platform
+      source:
+        repoURL: https://github.com/acme/gitops-eks-platform.git
+        targetRevision: '{{targetRevision}}'
+        path: helm-charts/sample-app
+        helm:
+          valueFiles:
+            - values.yaml
+            - 'values-{{env}}.yaml'
+      destination:
+        server: '{{cluster}}'
+        namespace: '{{namespace}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 1m
